@@ -225,29 +225,164 @@ public static class PathResolverService
     /// </summary>
     public static string? ResolveLocalFilePath(string typeStr, string nameStr, string baseLarian, string? bg3InstallDir)
     {
-        switch (typeStr.ToUpperInvariant())
+        if (string.IsNullOrWhiteSpace(typeStr) ||
+            string.IsNullOrWhiteSpace(nameStr) ||
+            string.IsNullOrWhiteSpace(baseLarian))
+            return null;
+
+        try
         {
-            case "LOADORDER":
-                return Path.Combine(baseLarian, "PlayerProfiles", "Public", "modsettings.lsx");
+            string larianRoot = Path.GetFullPath(baseLarian);
 
-            case "PAK":
-                return Path.Combine(baseLarian, "Mods", nameStr);
+            switch (typeStr.ToUpperInvariant())
+            {
+                case "LOADORDER":
+                    return GetContainedPath(larianRoot,
+                        Path.Combine("PlayerProfiles", "Public", "modsettings.lsx"));
 
-            case "JSON":
-                return Path.Combine(baseLarian, nameStr.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar));
+                case "PAK":
+                    if (nameStr != Path.GetFileName(nameStr) ||
+                        nameStr.Contains('/') || nameStr.Contains('\\') ||
+                        nameStr == "." || nameStr == "..")
+                        return null;
 
-            case "GAMEDATA":
-                if (string.IsNullOrWhiteSpace(bg3InstallDir)) return null;
-                string cleanName = nameStr.Replace('\\', '/');
-                const string prefix = "/Baldurs Gate 3/bin/";
-                string rel = cleanName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    ? cleanName.Substring(prefix.Length)
-                    : cleanName.TrimStart('/');
-                return Path.Combine(bg3InstallDir, "bin", rel.Replace('/', Path.DirectorySeparatorChar));
+                    return GetContainedPath(larianRoot, Path.Combine("Mods", nameStr), allowExternalFinalFileLink: true);
 
-            default:
-                return null;
+                case "JSON":
+                    string jsonRelative = nameStr.Replace('\\', '/');
+                    if (Path.IsPathRooted(nameStr) ||
+                        !jsonRelative.StartsWith("Script Extender/", StringComparison.OrdinalIgnoreCase))
+                        return null;
+
+                    string jsonPath = jsonRelative.Substring("Script Extender/".Length);
+                    return GetContainedPath(
+                        Path.Combine(larianRoot, "Script Extender"),
+                        jsonPath.Replace('/', Path.DirectorySeparatorChar));
+
+                case "GAMEDATA":
+                    if (string.IsNullOrWhiteSpace(bg3InstallDir))
+                        return null;
+
+                    string cleanName = nameStr.Replace('\\', '/').TrimStart('/');
+                    const string prefix = "Baldurs Gate 3/bin/";
+
+                    if (!cleanName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        return null;
+
+                    string gameRelative = cleanName.Substring(prefix.Length);
+                    return GetContainedPath(Path.Combine(Path.GetFullPath(bg3InstallDir), "bin"),
+                        gameRelative.Replace('/', Path.DirectorySeparatorChar));
+
+                default:
+                    return null;
+            }
         }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? GetContainedPath(
+        string root,
+        string relativePath,
+        bool allowExternalFinalFileLink = false)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+            return null;
+
+        string fullRoot = Path.GetFullPath(root);
+        string fullPath = Path.GetFullPath(Path.Combine(fullRoot, relativePath));
+
+        if (!IsPathWithinRoot(fullRoot, fullPath))
+            return null;
+
+        try
+        {
+            var rootInfo = new DirectoryInfo(fullRoot);
+            if (!rootInfo.Exists)
+                return null;
+
+            string physicalRoot = rootInfo.ResolveLinkTarget(true)?.FullName ?? fullRoot;
+            physicalRoot = Path.GetFullPath(physicalRoot);
+
+            string current = physicalRoot;
+            string[] segments = relativePath.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries);
+
+            for (int i = 0; i < segments.Length; i++)
+            {
+                current = Path.Combine(current, segments[i]);
+
+                string parentPath = Path.GetDirectoryName(current)!;
+                string entryName = Path.GetFileName(current);
+
+                FileSystemInfo? info = null;
+
+                foreach (FileSystemInfo entry in
+                    new DirectoryInfo(parentPath).EnumerateFileSystemInfos())
+                {
+                    if (string.Equals(
+                        entry.Name,
+                        entryName,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        info = entry;
+                        break;
+                    }
+                }
+
+                if (info == null)
+                    break;
+
+                FileAttributes attributes = info.Attributes;
+
+                bool isDirectory =
+                    (attributes & FileAttributes.Directory) != 0;
+
+                bool isReparsePoint =
+                    (attributes & FileAttributes.ReparsePoint) != 0;
+
+                if (!isReparsePoint)
+                    continue;
+
+
+
+                FileSystemInfo? target = info.ResolveLinkTarget(true);
+                if (target == null ||
+                    (!File.Exists(target.FullName) && !Directory.Exists(target.FullName)))
+                    return null;
+
+                string targetPath = Path.GetFullPath(target.FullName);
+
+                bool isFinalFileLink =
+                    i == segments.Length - 1 &&
+                    !isDirectory &&
+                    allowExternalFinalFileLink;
+
+                if (!IsPathWithinRoot(physicalRoot, targetPath) && !isFinalFileLink)
+                    return null;
+
+                if (!isFinalFileLink)
+                    current = targetPath;
+            }
+
+            return fullPath;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsPathWithinRoot(string root, string path)
+    {
+        string relative = Path.GetRelativePath(root, path);
+
+        return relative != ".." &&
+               !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+               !Path.IsPathRooted(relative);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

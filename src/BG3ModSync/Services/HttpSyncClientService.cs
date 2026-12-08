@@ -284,12 +284,18 @@ public class HttpSyncClientService
                 }
 
                 string? resolvedLocal = PathResolverService.ResolveLocalFilePath(remote.Type, remote.Name, baseLarian, bg3InstallDir);
+                if (string.IsNullOrWhiteSpace(resolvedLocal))
+                {
+                    logCallback($"[WARN] Excluding invalid manifest path: [{remote.Type}] {remote.Name}");
+                    continue;
+                }
+
                 var syncedEntry = new ModHashEntry
                 {
                     Type = remote.Type,
                     Hash = remote.Hash,
                     Name = remote.Name,
-                    DirectFilePath = resolvedLocal ?? string.Empty
+                    DirectFilePath = resolvedLocal
                 };
                 updatedLines.AppendLine(syncedEntry.ToModHashLine());
             }

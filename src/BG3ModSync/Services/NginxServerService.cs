@@ -1064,6 +1064,29 @@ public class NginxServerService : IDisposable
                     $"Manifest file does not exist: {entry.Name}", filePath);
             }
 
+            string? expectedPath = PathResolverService.ResolveLocalFilePath(
+                entry.Type,
+                entry.Name,
+                PathResolverService.GetLarianBasePath(settings),
+                PathResolverService.GetBg3InstallDir(settings));
+
+            if (expectedPath == null || !File.Exists(expectedPath))
+            {
+                throw new InvalidOperationException(
+                    $"Manifest entry '{entry.Key}' has an invalid or inaccessible local path.");
+            }
+
+            string expectedPhysicalPath = Path.GetFullPath(
+                PathResolverService.ResolveRealFilePath(expectedPath));
+
+            if (!string.Equals(
+                expectedPhysicalPath,
+                filePath,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Manifest entry '{entry.Key}' does not match its resolved local file.");
+            }
             string relativeUrl = entry.GetNginxRelativeUrl();
 
             const string filePrefix = "/file/";

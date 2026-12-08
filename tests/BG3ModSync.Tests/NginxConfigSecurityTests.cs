@@ -13,7 +13,9 @@ public class NginxConfigSecurityTests
 
         try
         {
-            string modFile = Path.Combine(temp.FullName, "Example.pak");
+            string larianRoot = Path.Combine(temp.FullName, "Larian");
+            AppSettings settings = CreateLarianSettings(larianRoot);
+            string modFile = Path.Combine(larianRoot, "Mods", "Example.pak");
             string manifest = Path.Combine(temp.FullName, "ModHash.txt");
             string hostInfo = Path.Combine(temp.FullName, "host_info.json");
 
@@ -32,7 +34,7 @@ public class NginxConfigSecurityTests
             string expectedUrl = entry.GetNginxRelativeUrl();
 
             string config = NginxServerService.BuildNginxConfig(
-                new AppSettings(),
+                settings,
                 manifest,
                 hostInfo,
                 new List<ModHashEntry> { entry },
@@ -64,7 +66,9 @@ public class NginxConfigSecurityTests
 
         try
         {
-            string modFile = Path.Combine(temp.FullName, "Example.pak");
+            string larianRoot = Path.Combine(temp.FullName, "Larian");
+            AppSettings settings = CreateLarianSettings(larianRoot);
+            string modFile = Path.Combine(larianRoot, "Mods", "Example.pak");
             string manifest = Path.Combine(temp.FullName, "ModHash.txt");
             string hostInfo = Path.Combine(temp.FullName, "host_info.json");
 
@@ -82,14 +86,14 @@ public class NginxConfigSecurityTests
             var second = new ModHashEntry
             {
                 Type = "PAK",
-                Name = "Example-copy.pak",
+                Name = "Example.pak",
                 DirectFilePath = modFile
             };
 
             string url = first.GetNginxRelativeUrl();
 
             string config = NginxServerService.BuildNginxConfig(
-                new AppSettings(), manifest, hostInfo,
+                settings, manifest, hostInfo,
                 new List<ModHashEntry> { first, second },
                 27000, 0, "0123456789abcdef0123456789abcdef");
 
@@ -166,16 +170,98 @@ public class NginxConfigSecurityTests
     }
 
     [Fact]
+    public void BuildNginxConfig_RejectsDirectFilePathOutsideAllowedRoot()
+    {
+        var temp = Directory.CreateTempSubdirectory("BG3ModSyncTest_");
+
+        try
+        {
+            string larianRoot = Path.Combine(temp.FullName, "Larian");
+            AppSettings settings = CreateLarianSettings(larianRoot);
+
+            string allowedFile = Path.Combine(larianRoot, "Mods", "Example.pak");
+            string outsideFile = Path.Combine(temp.FullName, "Outside.pak");
+            string manifest = Path.Combine(temp.FullName, "ModHash.txt");
+            string hostInfo = Path.Combine(temp.FullName, "host_info.json");
+
+            File.WriteAllText(allowedFile, "allowed");
+            File.WriteAllText(outsideFile, "outside");
+            File.WriteAllText(manifest, "test");
+            File.WriteAllText(hostInfo, "{}");
+
+            var entry = new ModHashEntry
+            {
+                Type = "PAK",
+                Name = "Example.pak",
+                DirectFilePath = outsideFile
+            };
+
+            Assert.Throws<InvalidOperationException>(() =>
+                NginxServerService.BuildNginxConfig(
+                    settings, manifest, hostInfo,
+                    new List<ModHashEntry> { entry },
+                    27000, 0, "0123456789abcdef0123456789abcdef"));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+    [Fact]
+    public void BuildNginxConfig_AllowsVortexPakSymlink()
+    {
+        var temp = Directory.CreateTempSubdirectory("BG3ModSyncTest_");
+
+        try
+        {
+            string larianRoot = Path.Combine(temp.FullName, "Larian");
+            AppSettings settings = CreateLarianSettings(larianRoot);
+
+            string outsideDirectory = Path.Combine(temp.FullName, "Vortex");
+            Directory.CreateDirectory(outsideDirectory);
+
+            string externalPak = Path.Combine(outsideDirectory, "Example.pak");
+            string linkPath = Path.Combine(larianRoot, "Mods", "Example.pak");
+            string manifest = Path.Combine(temp.FullName, "ModHash.txt");
+            string hostInfo = Path.Combine(temp.FullName, "host_info.json");
+
+            File.WriteAllText(externalPak, "Vortex deployed PAK");
+            File.CreateSymbolicLink(linkPath, externalPak);
+            File.WriteAllText(manifest, "test");
+            File.WriteAllText(hostInfo, "{}");
+
+            var entry = new ModHashEntry
+            {
+                Type = "PAK",
+                Name = "Example.pak",
+                DirectFilePath = PathResolverService.ResolveRealFilePath(linkPath)
+            };
+
+            string config = NginxServerService.BuildNginxConfig(
+                settings, manifest, hostInfo,
+                new List<ModHashEntry> { entry },
+                27000, 0, "0123456789abcdef0123456789abcdef");
+
+            string expectedAlias = Path.GetFullPath(externalPak).Replace('\\', '/');
+
+            Assert.Contains($"alias \"{expectedAlias}\";", config);
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+    [Fact]
     public void BuildNginxConfig_EscapesSpecialCharactersInFilePath()
     {
         var temp = Directory.CreateTempSubdirectory("BG3ModSyncTest_");
 
         try
         {
-            string specialDirectory = Path.Combine(temp.FullName, "Mod$Folder");
-            Directory.CreateDirectory(specialDirectory);
+            string specialDirectory = Path.Combine(temp.FullName, "Mod$Folder", "Larian");
+            AppSettings settings = CreateLarianSettings(specialDirectory);
+            string modFile = Path.Combine(specialDirectory, "Mods", "Example.pak");
 
-            string modFile = Path.Combine(specialDirectory, "Example.pak");
             string manifest = Path.Combine(temp.FullName, "ModHash.txt");
             string hostInfo = Path.Combine(temp.FullName, "host_info.json");
 
@@ -191,7 +277,7 @@ public class NginxConfigSecurityTests
             };
 
             string config = NginxServerService.BuildNginxConfig(
-                new AppSettings(), manifest, hostInfo,
+                settings, manifest, hostInfo,
                 new List<ModHashEntry> { entry },
                 27000, 0, "0123456789abcdef0123456789abcdef");
 
@@ -620,5 +706,14 @@ public class NginxConfigSecurityTests
 
         Assert.Contains(logs, x => x.Contains("Telemetry event error"));
         Assert.Contains(logs, x => x.Contains("Telemetry handler failed"));
+    }
+    private static AppSettings CreateLarianSettings(string larianRoot)
+    {
+        Directory.CreateDirectory(Path.Combine(larianRoot, "Mods"));
+
+        return new AppSettings
+        {
+            CustomLarianPath = larianRoot
+        };
     }
 }
