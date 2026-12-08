@@ -289,7 +289,7 @@ public class HttpSyncClientService
                     Type = remote.Type,
                     Hash = remote.Hash,
                     Name = remote.Name,
-                    DirectFilePath = resolvedLocal ?? remote.DirectFilePath
+                    DirectFilePath = resolvedLocal ?? string.Empty
                 };
                 updatedLines.AppendLine(syncedEntry.ToModHashLine());
             }

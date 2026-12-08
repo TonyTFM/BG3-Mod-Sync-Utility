@@ -723,7 +723,7 @@ public partial class MainWindow : Window
 
         bool isSteamMode = ModeSteamP2PRadio.IsChecked == true;
         // If Host Portable Nginx server is currently running in Direct IP / VPN mode on a different port, dynamically restart it!
-        if (!isSteamMode && _nginxService.IsRunning && _nginxService.ActivePort != newPort && !string.IsNullOrEmpty(_lastModHashFilePath))
+        if (_isHostSessionActive && !isSteamMode && _nginxService.IsRunning && _nginxService.ActivePort != newPort && !string.IsNullOrEmpty(_lastModHashFilePath))
         {
             AppendLog($"[NGINX] Dynamically restarting Portable Nginx from port {previousPort} -> {newPort}...");
             _steamService.UpdateHostTargetNginxPort(newPort, _allDiscoveredEndpoints);
@@ -1712,8 +1712,8 @@ public partial class MainWindow : Window
             // Start Portable Nginx FIRST so Steam P2P Auto-Port assigns a real free OS ephemeral port before Lobby creation
             bool earlyNginxOk = await _nginxService.StartServerAsync(
                 _settings,
-                _lastModHashFilePath,
-                _lastHostedEntries,
+                string.Empty,
+                new(),
                 AppendLog,
                 initialMeta,
                 useAutoPort: isSteamMode);

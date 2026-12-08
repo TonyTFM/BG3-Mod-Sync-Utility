@@ -1,102 +1,82 @@
+
 using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace BG3ModSync.Models;
 
 public class ModHashEntry
 {
     /// <summary>
-    /// Category type: LOADORDER, PAK, JSON, or GAMEDATA
+    /// Category type: LOADORDER, PAK, JSON, or GAMEDATA.
     /// </summary>
     public string Type { get; set; } = "";
 
     /// <summary>
-    /// 64-bit XXH3 hash in 16-char lowercase hex
+    /// 64-bit XXH3 hash in 16-character lowercase hexadecimal format.
     /// </summary>
     public string Hash { get; set; } = "0000000000000000";
 
     /// <summary>
-    /// Logical identifier / relative name (e.g., modsettings.lsx, MyMod.pak, Script Extender\Config.json, \Baldurs Gate 3\bin\NativeMods\...)
+    /// Logical identifier / relative name.
     /// </summary>
     public string Name { get; set; } = "";
 
     /// <summary>
-    /// Direct absolute file path on the machine that generated the hash file.
-    /// Used by the Host's portable Nginx server to serve the file directly from disk without copying,
-    /// and by the Client to construct the direct Nginx HTTP download URL.
+    /// Absolute file path on the host machine.
     /// </summary>
     public string DirectFilePath { get; set; } = "";
 
     /// <summary>
-    /// Size in bytes (optional metadata)
+    /// Size in bytes (optional metadata).
     /// </summary>
     public long FileSize { get; set; }
 
     public string Key => $"{Type}::{Name}";
 
-    /// <summary>
-    /// Formats the entry for ModHash.txt:
-    /// {Type} {Hash} {Name} {DirectFilePath}
-    /// </summary>
     public string ToModHashLine()
     {
         return $"{{{Type}}} {{{Hash}}} {{{Name}}} {{{DirectFilePath}}}";
     }
 
     /// <summary>
-    /// Converts the Host's DirectFilePath stored in ModHash.txt into the corresponding Nginx HTTP path.
-    /// Example: "D:\SteamLibrary\steamapps\common\Baldurs Gate 3\bin\bink2w64.dll"
-    /// -> "/drive/D/SteamLibrary/steamapps/common/Baldurs%20Gate%203/bin/bink2w64.dll"
+    /// Generates a deterministic file URL shared by host and client.
     /// </summary>
     public string GetNginxRelativeUrl()
     {
-        if (!string.IsNullOrWhiteSpace(DirectFilePath) && DirectFilePath.Length >= 3 && DirectFilePath[1] == ':')
+        if (string.IsNullOrWhiteSpace(DirectFilePath))
         {
-            char driveLetter = char.ToUpperInvariant(DirectFilePath[0]);
-            string remainder = DirectFilePath.Substring(2).Replace('\\', '/').TrimStart('/');
-            string[] segments = remainder.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < segments.Length; i++)
-            {
-                segments[i] = Uri.EscapeDataString(segments[i]);
-            }
-            return $"/drive/{driveLetter}/{string.Join("/", segments)}";
+            throw new InvalidOperationException(
+                $"Manifest entry '{Key}' has no direct file path.");
         }
 
-        // Fallback if parsing a legacy 3-column ModHash.txt without DirectFilePath
-        string cleanName = Name.Replace('\\', '/').TrimStart('/');
-        string[] parts = cleanName.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        for (int i = 0; i < parts.Length; i++)
-        {
-            parts[i] = Uri.EscapeDataString(parts[i]);
-        }
-        string encodedRel = string.Join("/", parts);
+        string normalizedPath = NormalizeFilePath(DirectFilePath);
 
-        return Type.ToUpperInvariant() switch
-        {
-            "LOADORDER" => "/larian/PlayerProfiles/Public/modsettings.lsx",
-            "PAK" => $"/larian/Mods/{encodedRel}",
-            "JSON" => $"/larian/{encodedRel}",
-            "GAMEDATA" => $"/gamedata/{ StripBg3BinPrefix(Name) }",
-            _ => $"/larian/{encodedRel}"
-        };
+        byte[] pathBytes = Encoding.UTF8.GetBytes(normalizedPath);
+        byte[] digest = SHA256.HashData(pathBytes);
+
+        string fileId = Convert.ToHexString(digest).ToLowerInvariant();
+
+        return $"/file/{fileId}";
     }
 
-    private static string StripBg3BinPrefix(string rawName)
+    /// <summary>
+    /// Normalizes Windows paths consistently on host and client.
+    /// </summary>
+    private static string NormalizeFilePath(string path)
     {
-        string clean = rawName.Replace('\\', '/');
-        const string prefix = "/Baldurs Gate 3/bin/";
-        if (clean.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        string normalized = path.Trim().Replace('/', '\\');
+
+        if (normalized.Length < 3 ||
+            !char.IsLetter(normalized[0]) ||
+            normalized[1] != ':' ||
+            normalized[2] != '\\')
         {
-            clean = clean.Substring(prefix.Length);
+            throw new InvalidOperationException(
+                $"Unsupported manifest file path: '{path}'.");
         }
-        else
-        {
-            clean = clean.TrimStart('/');
-        }
-        string[] parts = clean.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        for (int i = 0; i < parts.Length; i++)
-        {
-            parts[i] = Uri.EscapeDataString(parts[i]);
-        }
-        return string.Join("/", parts);
+
+        return char.ToUpperInvariant(normalized[0]) + normalized.Substring(1);
     }
 }

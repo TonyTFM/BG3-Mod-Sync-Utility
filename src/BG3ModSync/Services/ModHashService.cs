@@ -318,42 +318,52 @@ public class ModHashService
         }, cancellationToken);
     }
 
-    private static void EnumerateSeJsonFiles(
-        string currentDir,
-        string baseLarian,
-        List<ModHashEntry> targetList,
-        List<string> excludedJsonRules)
-    {
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(currentDir, "*.json", SearchOption.TopDirectoryOnly))
-            {
-                string rel = Path.GetRelativePath(baseLarian, file);
-                if (!ShouldSkipJson(rel, excludedJsonRules))
-                {
-                    targetList.Add(new ModHashEntry
-                    {
-                        Type = "JSON",
-                        Name = rel,
-                        DirectFilePath = PathResolverService.ResolveRealFilePath(file)
-                    });
-                }
-            }
 
-            foreach (var subDir in Directory.EnumerateDirectories(currentDir))
+private static void EnumerateSeJsonFiles(
+    string currentDir,
+    string baseLarian,
+    List<ModHashEntry> targetList,
+    List<string> excludedJsonRules)
+{
+    try
+    {
+        foreach (var file in Directory.EnumerateFiles(currentDir, "*.json", SearchOption.TopDirectoryOnly))
+        {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                continue;
+
+            string rel = Path.GetRelativePath(baseLarian, file);
+
+            if (!ShouldSkipJson(rel, excludedJsonRules))
             {
-                string dirName = Path.GetFileName(subDir);
-                if (!ShouldSkipJson(dirName, excludedJsonRules))
+                targetList.Add(new ModHashEntry
                 {
-                    EnumerateSeJsonFiles(subDir, baseLarian, targetList, excludedJsonRules);
-                }
+                    Type = "JSON",
+                    Name = rel,
+                    DirectFilePath = PathResolverService.ResolveRealFilePath(file)
+                });
             }
         }
-        catch
+
+        foreach (var subDir in Directory.EnumerateDirectories(currentDir))
         {
-            // Ignore permission errors
+            if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) != 0)
+                continue;
+
+            string dirName = Path.GetFileName(subDir);
+
+            if (!ShouldSkipJson(dirName, excludedJsonRules))
+            {
+                EnumerateSeJsonFiles(subDir, baseLarian, targetList, excludedJsonRules);
+            }
         }
     }
+    catch
+    {
+        // Ignore permission and filesystem errors
+    }
+}
+
 
     public static List<ModHashEntry> ParseModHashContent(string content)
     {

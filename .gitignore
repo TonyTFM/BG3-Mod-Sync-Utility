@@ -35,3 +35,10 @@ tools/nginx/logs/*.pid
 !tools/nginx/logs/.gitkeep
 tools/nginx/temp/*
 tools/nginx/conf/bg3modsync_nginx.conf
+
+# Test build outputs
+tests/**/bin/
+tests/**/obj/
+
+# Local backup files
+*.bak
