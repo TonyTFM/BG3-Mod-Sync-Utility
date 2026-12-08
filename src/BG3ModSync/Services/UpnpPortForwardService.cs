@@ -269,8 +269,8 @@ public class UpnpPortForwardService
         string description,
         CancellationToken cancellationToken)
     {
-        // Try IGDv2-compatible dynamic lease duration (7200s) first, then fallback to static lease (0) for older IGDv1 routers
-        int[] leaseDurations = { 7200, 0 };
+        // Use a temporary 2-hour lease only; never request a permanent mapping.
+        int[] leaseDurations = { 7200 };
         string lastError = "";
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };

@@ -70,6 +70,8 @@ public partial class MainWindow : Window
     private ulong _currentHostAvatarSteamId;
 
     private bool _isBusy;
+    private bool _isShutdownInProgress;
+    private bool _allowWindowClose;
     private bool _isUiInitializing = true;
     private bool _isPopulatingCombo;
     private bool _isUpdatingTargetBoxProgrammatically;
@@ -1649,6 +1651,9 @@ public partial class MainWindow : Window
         ServerStatusDot.Fill = new SolidColorBrush(Color.FromRgb(96, 205, 255));
         ServerStatusTitle.Text = "Server: Creating Lobby...";
 
+        Task<bool>? upnpTask = null;
+        bool hostStartupCompleted = false;
+
         try
         {
             bool isSteamMode = ModeSteamP2PRadio.IsChecked == true;
@@ -1731,7 +1736,6 @@ public partial class MainWindow : Window
                 AppendLog);
 
             // Launch UPnP port forwarding immediately in parallel while files scan, so WAN direct handoff is ready instantly!
-            Task<bool>? upnpTask = null;
             if (isSteamMode ||
                 (ModeWanLanIpRadio.IsChecked == true &&
                  InterfacesComboBox.SelectedItem is NetworkEndpointInfo selEp &&
@@ -1916,6 +1920,7 @@ public partial class MainWindow : Window
             }
             AppendLog("================================================================================");
             UpdateProgressUI($"Hosting {entries.Count} files on Port {_nginxService.ActivePort}", 100);
+            hostStartupCompleted = true;
         }
         catch (OperationCanceledException)
         {
@@ -1955,6 +1960,23 @@ public partial class MainWindow : Window
         }
         finally
         {
+            if (!hostStartupCompleted)
+            {
+                if (upnpTask != null)
+                {
+                    try { await upnpTask; } catch { }
+                }
+
+                try
+                {
+                    await _upnpService.RemovePortForwardAsync(AppendLog);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"[WARN] UPnP cleanup after failed host startup failed: {ex.Message}");
+                }
+            }
+
             _isBusy = false;
             HostBigButton.IsEnabled = true;
             // Keep ClientBigButton enabled even while Hosting so same-PC local testing works!
@@ -2686,19 +2708,51 @@ public partial class MainWindow : Window
         await StopHostingAndOperationsAsync();
     }
 
-    private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+    private async void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
     {
-        _settings.LastSteamTarget = "";
-        _settings.Save();
-        _portDebounceCts?.Cancel();
-        _activeOperationCts?.Cancel();
-        _hostRealTimePingCts?.Cancel();
-        _clientDirectPingCts?.Cancel();
-        _ = _upnpService.RemovePortForwardAsync();
-        try { _sharedTelemetryHttpClient.Dispose(); } catch { }
-        _vpnDiscoveryService.Dispose();
-        _nginxService.Dispose();
-        _steamService.Dispose();
-        RuntimeTempCleanupService.CleanupAllOnExit();
+        if (_allowWindowClose)
+            return;
+
+        e.Cancel = true;
+
+        if (_isShutdownInProgress)
+            return;
+
+        _isShutdownInProgress = true;
+
+        try
+        {
+            _settings.LastSteamTarget = "";
+            _settings.Save();
+
+            _portDebounceCts?.Cancel();
+            _activeOperationCts?.Cancel();
+            _hostRealTimePingCts?.Cancel();
+            _clientDirectPingCts?.Cancel();
+
+            try
+            {
+                await _upnpService.RemovePortForwardAsync(AppendLog);
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[WARN] UPnP cleanup during shutdown failed: {ex.Message}");
+            }
+
+            try { _sharedTelemetryHttpClient.Dispose(); } catch { }
+            _vpnDiscoveryService.Dispose();
+            _nginxService.Dispose();
+            _steamService.Dispose();
+            RuntimeTempCleanupService.CleanupAllOnExit();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[WARN] Shutdown cleanup error: {ex.Message}");
+        }
+        finally
+        {
+            _allowWindowClose = true;
+            Close();
+        }
     }
 }
